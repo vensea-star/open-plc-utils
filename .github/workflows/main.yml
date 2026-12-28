@@ -1,0 +1,21 @@
+name: Build Windows EXE
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Npcap SDK
+        run: |
+          curl -L -o npcap-sdk.zip https://npcap.com
+          Expand-Archive npcap-sdk.zip -DestinationPath C:\WpdPack
+      - name: Build with MSBuild
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe
+          & $msbuild VisualStudioNET\open-plc-utils.sln /p:Configuration=Release /p:Platform=Win32 /p:AdditionalIncludeDirectories="C:\WpdPack\Include" /p:AdditionalLibraryDirectories="C:\WpdPack\Lib"
+      - name: Upload EXEs
+        uses: actions/upload-artifact@v4
+        with:
+          name: open-plc-utils-win32
+          path: VisualStudioNET\Release\*.exe
