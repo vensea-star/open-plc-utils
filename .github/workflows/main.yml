@@ -19,7 +19,7 @@ jobs:
       - name: Build EXEs with MinGW64 GCC
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net"
+          New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net", "sys"
 
           Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @(
             "#ifndef _NETINET_IN_H",
@@ -29,7 +29,14 @@ jobs:
             "#endif"
           )
 
-          # 补全 ETHERTYPE_IP (0x0800) 和所有标准以太网常量
+          Set-Content -Path "sys\socket.h" -Encoding ASCII -Value @(
+            "#ifndef _SYS_SOCKET_H",
+            "#define _SYS_SOCKET_H",
+            "#include <winsock2.h>",
+            "#include <ws2tcpip.h>",
+            "#endif"
+          )
+
           Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
             "#ifndef _NET_ETHERNET_H",
             "#define _NET_ETHERNET_H",
@@ -63,16 +70,19 @@ jobs:
             "#endif"
           )
 
-          # 收集公共库 C 文件（排除不兼容的旧版拓扑和 Linux 专用网卡文件）
+          # 排除结构体模板文件 (plc.c) 及非目标工具文件
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
-          $excludeFiles = @("hostnics.c", "PLCTopology.c", "RemoteDeviceList.c", "RemoteDeviceList1.c", "RemoteDeviceList2.c")
+          $excludeFiles = @(
+            "hostnics.c", "plc.c", "PLCTopology.c", "PLCHostBoot.c", 
+            "NetworkInfoStats.c", "piboffset.c",
+            "RemoteDeviceList.c", "RemoteDeviceList1.c", "RemoteDeviceList2.c"
+          )
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
             $_.Name -notin $excludeFiles -and
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          # 关键：加入 -DAR7x00 宏以启用 QCA7411L / AR6410 (Panther/Lynx) 芯片系列支持
           $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
