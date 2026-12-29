@@ -25,7 +25,7 @@ jobs:
       - name: Build EXEs with MinGW64 GCC
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net", "sys", "arpa"
+          New-Item -ItemType Directory -Force -Path "build_out", "obj_dir", "netinet", "net", "sys", "arpa"
 
           Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @(
             "#ifndef _NETINET_IN_H",
@@ -35,7 +35,6 @@ jobs:
             "#endif"
           )
 
-          # 补全 modpib.c 依赖的 arpa/inet.h
           Set-Content -Path "arpa\inet.h" -Encoding ASCII -Value @(
             "#ifndef _ARPA_INET_H",
             "#define _ARPA_INET_H",
@@ -123,7 +122,6 @@ jobs:
             "}"
           )
 
-          # 排除 gettimeofday.c（MinGW原生自带）和 termlist.c（作者拼写错误废弃文件）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $excludeFiles = @(
             "gettimeofday.c", "termlist.c",
@@ -140,16 +138,24 @@ jobs:
           $libFiles += "pcap_win_compat.c"
 
           $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-include", "net/ethernet.h", "-I.", "-IC:/WpdPack/Include")
-          $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
+          $ldflags = @("-Lobj_dir", "-lplc", "-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
-          Write-Host "=== Compiling plctool.exe ==="
-          & gcc $cflags "plc/plctool.c" $libFiles -o "build_out/plctool.exe" $ldflags
+          # 第 1 步：将所有库文件编译为 .o 并打包成静态库 libplc.a（按需链接，自动避免与主文件内联函数重名）
+          Write-Host "=== Building static library libplc.a ==="
+          Push-Location "obj_dir"
+          & gcc $cflags -c ($libFiles | ForEach-Object { if ($_ -match '^[A-Za-z]:') { $_ } else { "../$_" } })
+          & ar rcs libplc.a *.o
+          Pop-Location
 
-          Write-Host "=== Compiling plcstat.exe ==="
-          & gcc $cflags "plc/plcstat.c" $libFiles -o "build_out/plcstat.exe" $ldflags
+          # 第 2 步：链接生成三个独立 EXE
+          Write-Host "=== Linking plctool.exe ==="
+          & gcc $cflags "plc/plctool.c" -o "build_out/plctool.exe" $ldflags
 
-          Write-Host "=== Compiling modpib.exe ==="
-          & gcc $cflags "pib/modpib.c" $libFiles -o "build_out/modpib.exe" $ldflags
+          Write-Host "=== Linking plcstat.exe ==="
+          & gcc $cflags "plc/plcstat.c" -o "build_out/plcstat.exe" $ldflags
+
+          Write-Host "=== Linking modpib.exe ==="
+          & gcc $cflags "pib/modpib.c" -o "build_out/modpib.exe" $ldflags
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
