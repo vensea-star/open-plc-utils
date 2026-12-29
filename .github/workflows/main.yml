@@ -138,24 +138,29 @@ jobs:
           $libFiles += "pcap_win_compat.c"
 
           $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-include", "net/ethernet.h", "-I.", "-IC:/WpdPack/Include")
-          $ldflags = @("-Lobj_dir", "-lplc", "-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
+          # 直接传入 wpcap.lib 和 Packet.lib 的完整路径，避免 MinGW 找不到 .lib 后缀库文件
+          $ldflags = @("-Lobj_dir", "-lplc", "C:/WpdPack/Lib/x64/wpcap.lib", "C:/WpdPack/Lib/x64/Packet.lib", "-lws2_32", "-liphlpapi", "-static")
 
-          # 第 1 步：将所有库文件编译为 .o 并打包成静态库 libplc.a（按需链接，自动避免与主文件内联函数重名）
           Write-Host "=== Building static library libplc.a ==="
           Push-Location "obj_dir"
           & gcc $cflags -c ($libFiles | ForEach-Object { if ($_ -match '^[A-Za-z]:') { $_ } else { "../$_" } })
+          if ($LASTEXITCODE -ne 0) { throw "Failed to compile object files" }
           & ar rcs libplc.a *.o
           Pop-Location
 
-          # 第 2 步：链接生成三个独立 EXE
           Write-Host "=== Linking plctool.exe ==="
           & gcc $cflags "plc/plctool.c" -o "build_out/plctool.exe" $ldflags
+          if ($LASTEXITCODE -ne 0) { throw "Failed to link plctool.exe" }
 
           Write-Host "=== Linking plcstat.exe ==="
           & gcc $cflags "plc/plcstat.c" -o "build_out/plcstat.exe" $ldflags
+          if ($LASTEXITCODE -ne 0) { throw "Failed to link plcstat.exe" }
 
           Write-Host "=== Linking modpib.exe ==="
           & gcc $cflags "pib/modpib.c" -o "build_out/modpib.exe" $ldflags
+          if ($LASTEXITCODE -ne 0) { throw "Failed to link modpib.exe" }
+
+          Get-ChildItem "build_out"
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
