@@ -18,22 +18,19 @@ jobs:
 
       - name: Setup MSVC and Build
         run: |
-          # 使用 vswhere 自动定位系统安装的任何版本 Visual Studio 目录
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          Write-Host "Found VS at: $vsPath"
-          
-          # 查找对应的 MSBuild.exe 路径
           $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
-          Write-Host "Found MSBuild at: $msbuild"
+          
+          # 自动检测系统已安装的最新 Windows 10/11 SDK 版本号（替代缺失的 8.1 SDK）
+          $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" | Where-Object { $_.Name -match "^10\." } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "Using Windows SDK: $winSdk"
 
           # 注入 Npcap SDK 的头文件路径与库路径
           $env:INCLUDE = "C:\WpdPack\Include;$env:INCLUDE"
           $env:LIB = "C:\WpdPack\Lib;$env:LIB"
 
-          # 编译 VisualStudioNET 目录下的解决方案
-          $sln = Get-ChildItem -Path "VisualStudioNET" -Filter "*.sln" | Select-Object -First 1
-          & $msbuild $sln.FullName /p:Configuration=Release /p:Platform=Win32 /p:UseEnv=true /m
+          # 指定 WindowsTargetPlatformVersion 和最新的 PlatformToolset(v145/v143) 编译
+          & $msbuild "VisualStudioNET\plc-utils-2015.sln" /p:Configuration=Release /p:Platform=Win32 /p:WindowsTargetPlatformVersion=$winSdk /p:UseEnv=true /m
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
