@@ -5,39 +5,32 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
 
       - name: Download Npcap SDK
         run: |
+          # 自动从 npcap 官网 dist 目录抓取最新的 npcap-sdk zip 包并解压
+          $page = Invoke-WebRequest -Uri "https://npcap.com" -UseBasicParsing
+          $sdkFile = ($page.Links | Where-Object { $_.href -match "npcap-sdk-.*\.zip$" } | Select-Object -Last 1).href
           Invoke-WebRequest -Uri "https://npcap.com" -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
-      - name: Setup MSVC Environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
-
-      - name: Compile plctool, plcstat, modpib
+      - name: Build with MSBuild
         run: |
-          New-Item -ItemType Directory -Force -Path "build_out"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe
           
-          # 编译 plctool.exe
-          cl.exe /nologo /O2 /DWIN32 /DWINPCAP /D_CRT_SECURE_NO_WARNINGS /I"C:\WpdPack\Include" /I"." `
-            plc\plctool.c plc\*.c tools\*.c ether\*.c mme\*.c pib\*.c ram\*.c nvm\*.c nodes\*.c key\*.c `
-            /Fe:"build_out\plctool.exe" /link /LIBPATH:"C:\WpdPack\Lib" wpcap.lib ws2_32.lib iphlpapi.lib
-
-      - name: Build via VisualStudioNET Solution
-        if: failure()
-        run: |
-          # 备用方案：若单文件通配符存在重复 main 函数冲突，自动调用 MSBuild 编译指定子工程
+          # 将 Npcap 头文件和库路径注入系统环境变量
           $env:INCLUDE = "C:\WpdPack\Include;$env:INCLUDE"
           $env:LIB = "C:\WpdPack\Lib;$env:LIB"
-          msbuild VisualStudioNET\plctool\plctool.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:OutDir=..\..\build_out\
-          msbuild VisualStudioNET\plcstat\plcstat.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:OutDir=..\..\build_out\
-          msbuild VisualStudioNET\modpib\modpib.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:OutDir=..\..\build_out\
+          
+          # 定位 sln 文件并升级工具集进行 Release Win32 编译
+          $sln = Get-ChildItem -Path "VisualStudioNET" -Filter "*.sln" | Select-Object -First 1
+          & $msbuild $sln.FullName /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /m
 
-      - name: Upload EXEs
-        uses: actions/upload-artifact@v4
+      - name: Collect and Upload EXEs
+        uses: actions/upload-artifact@v5
         with:
           name: open-plc-utils-win32
-          path: build_out\*.exe
+          path: VisualStudioNET\**\Release\*.exe
