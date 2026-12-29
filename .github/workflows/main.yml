@@ -16,39 +16,46 @@ jobs:
           Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
-      - name: Build with Cygwin or MinGW
+      - name: Build EXEs with MinGW64 GCC
         run: |
-          # 优先检查并使用 GitHub 虚拟机自带的 Cygwin64（原生包含 netinet/in.h 和 net/ethernet.h）
-          if (Test-Path "C:\cygwin64\bin\gcc.exe") {
-            Write-Host "Using Cygwin64 GCC..."
-            $env:PATH = "C:\cygwin64\bin;$env:PATH"
-            $incSdk = "/cygdrive/c/WpdPack/Include"
-            $libSdk = "/cygdrive/c/WpdPack/Lib/x64"
-            $extraLibs = @("-lwpcap")
-          } else {
-            # 若无 Cygwin 则使用 MinGW64 并自动补齐 netinet/in.h 与 net/ethernet.h
-            Write-Host "Using MinGW64 GCC with net headers..."
-            $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-            New-Item -ItemType Directory -Force -Path "netinet", "net"
-            Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @("#include <winsock2.h>", "#include <ws2tcpip.h>")
-            Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
-              "#ifndef _NET_ETHERNET_H",
-              "#define _NET_ETHERNET_H",
-              "#include <stdint.h>",
-              "#define ETH_ALEN 6",
-              "#define ETH_HLEN 14",
-              "#define ETH_FRAME_LEN 1514",
-              "struct ether_header { uint8_t ether_dhost[6]; uint8_t ether_shost[6]; uint16_t ether_type; };",
-              "#endif"
-            )
-            $incSdk = "C:\WpdPack\Include"
-            $libSdk = "C:\WpdPack\Lib\x64"
-            $extraLibs = @("-lwpcap", "-lws2_32", "-liphlpapi", "-static")
-          }
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net"
 
-          New-Item -ItemType Directory -Force -Path "build_out"
+          # 1. 生成 netinet/in.h
+          Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @(
+            "#ifndef _NETINET_IN_H",
+            "#define _NETINET_IN_H",
+            "#include <winsock2.h>",
+            "#include <ws2tcpip.h>",
+            "#endif"
+          )
 
-          # 收集公共库 C 文件
+          # 2. 生成 net/ethernet.h
+          Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
+            "#ifndef _NET_ETHERNET_H",
+            "#define _NET_ETHERNET_H",
+            "#include <stdint.h>",
+            "#define ETH_ALEN 6",
+            "#define ETH_HLEN 14",
+            "#define ETH_ZLEN 60",
+            "#define ETH_DATA_LEN 1500",
+            "#define ETH_FRAME_LEN 1514",
+            "#pragma pack(push, 1)",
+            "struct ether_header { uint8_t ether_dhost[6]; uint8_t ether_shost[6]; uint16_t ether_type; };",
+            "#pragma pack(pop)",
+            "#endif"
+          )
+
+          # 3. 生成 net/if.h（补齐 ether.h 第 57 行依赖）
+          Set-Content -Path "net\if.h" -Encoding ASCII -Value @(
+            "#ifndef _NET_IF_H",
+            "#define _NET_IF_H",
+            "#define IFNAMSIZ 256",
+            "struct if_nameindex { unsigned int if_index; char *if_name; };",
+            "#endif"
+          )
+
+          # 收集公共库 C 文件（排除带 main 函数的文件，以及 Linux 专用网卡遍历 hostnics.c）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
@@ -56,8 +63,9 @@ jobs:
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          $cflags = @("-O2", "-DWINPCAP", "-I.", "-I$incSdk")
-          $ldflags = @("-L$libSdk") + $extraLibs
+          # 使用 -DPCAP_DONT_INCLUDE_PCAP_BPF_H 防止 pcap.h 与 Packet32.h 重复定义 bpf_insn
+          $cflags = @("-O2", "-DWINPCAP", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
+          $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
           & gcc $cflags "plc/plctool.c" $libFiles -o "build_out/plctool.exe" $ldflags
