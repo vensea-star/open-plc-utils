@@ -37,7 +37,6 @@ jobs:
             "#endif"
           )
 
-          # 提供内联 lstat 函数（避免与局部变量 struct stat stat 命名冲突）并补全以太网常量
           Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
             "#ifndef _NET_ETHERNET_H",
             "#define _NET_ETHERNET_H",
@@ -73,7 +72,6 @@ jobs:
             "#endif"
           )
 
-          # 用标准 pcap_findalldevs 计数实现兼容新版 Npcap SDK 的网卡索引查询
           Set-Content -Path "pcap_win_compat.c" -Encoding ASCII -Value @(
             "#include <pcap.h>",
             "#include <string.h>",
@@ -110,7 +108,6 @@ jobs:
             "}"
           )
 
-          # 排除旧版 pcap_nameindex 系列文件（改用上方兼容实现）以及非目标工具文件
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $excludeFiles = @(
             "hostnics.c", "plc.c", "manifetch.c", "PLCTopology.c", "PLCHostBoot.c", 
@@ -125,8 +122,8 @@ jobs:
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
           $libFiles += "pcap_win_compat.c"
 
-          # 使用 -D_BPF_H_ 保留新版 pcap/bpf.h 的 BPF_LD 宏，同时阻止 Packet32.h 重复定义 bpf_insn
-          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-D_BPF_H_", "-I.", "-IC:/WpdPack/Include")
+          # 关键：-D__BPF_H__ 屏蔽 Packet32.h 的旧版残缺 BPF 定义；-include net/ethernet.h 全局注入 lstat
+          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-D__BPF_H__", "-include", "net/ethernet.h", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
