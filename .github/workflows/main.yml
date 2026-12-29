@@ -16,68 +16,33 @@ jobs:
           Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
-      - name: Direct Compile via cl.exe
+      - name: Build EXEs with MinGW GCC
         run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars32.bat"
-          
-          cmd /c "`"$vcvars`" && set" | ForEach-Object {
-            if ($_ -match "^(.*?)=(.*)$") {
-              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
-            }
-          }
+          # 启用 GitHub Windows 虚拟机预装的 MinGW64 GCC 编译器
+          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          gcc --version
 
-          New-Item -ItemType Directory -Force -Path "build_out", "sys"
+          New-Item -ItemType Directory -Force -Path "build_out"
 
-          # 直接在当前根目录生成 unistd.h 和 sys\time.h，确保 /I. 百分之百能找到
-          Set-Content -Path "unistd.h" -Encoding ASCII -Value @(
-            "#ifndef _UNISTD_H",
-            "#define _UNISTD_H",
-            "#include <io.h>",
-            "#include <process.h>",
-            "#include <direct.h>",
-            "#include <winsock2.h>",
-            "#include <windows.h>",
-            "#define sleep(x) Sleep((x) * 1000)",
-            "#define usleep(x) Sleep((x) / 1000)",
-            "#endif"
-          )
-
-          Set-Content -Path "sys\time.h" -Encoding ASCII -Value @(
-            "#ifndef _SYS_TIME_H",
-            "#define _SYS_TIME_H",
-            "#include <winsock2.h>",
-            "#include <time.h>",
-            "#endif"
-          )
-
-          # 把 Npcap SDK 头文件直接合并到 C:\WpdPack\Include 根目录
-          if (Test-Path "C:\WpdPack\Include\pcap") {
-            Copy-Item "C:\WpdPack\Include\pcap\*" "C:\WpdPack\Include\" -Force
-          }
-          $env:INCLUDE = "$PWD;C:\WpdPack\Include;$env:INCLUDE"
-          $env:LIB = "C:\WpdPack\Lib;$env:LIB"
-
-          # 收集所有底层公共库 C 文件
+          # 收集公共库 C 文件（排除带 main 函数的文件，以及 Linux 专用网卡遍历 hostnics.c）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
-            $_.Name -notin @("hostnics.c", "termlist.c") -and
+            $_.Name -notin @("hostnics.c") -and
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName }
 
-          $flags = @("/nologo", "/O2", "/DWIN32", "/D_WIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
-          $libs = @("/link", "wpcap.lib", "ws2_32.lib", "iphlpapi.lib")
+          $cflags = @("-O2", "-DWIN32", "-D_WIN32", "-DWINPCAP", "-I.", "-IC:\WpdPack\Include")
+          $ldflags = @("-LC:\WpdPack\Lib\x64", "-lwpcap", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
-          & cl.exe $flags "plc\plctool.c" $libFiles /Fe:"build_out\plctool.exe" $libs
+          & gcc $cflags "plc\plctool.c" $libFiles -o "build_out\plctool.exe" $ldflags
 
           Write-Host "=== Compiling plcstat.exe ==="
-          & cl.exe $flags "plc\plcstat.c" $libFiles /Fe:"build_out\plcstat.exe" $libs
+          & gcc $cflags "plc\plcstat.c" $libFiles -o "build_out\plcstat.exe" $ldflags
 
           Write-Host "=== Compiling modpib.exe ==="
-          & cl.exe $flags "pib\modpib.c" $libFiles /Fe:"build_out\modpib.exe" $libs
+          & gcc $cflags "pib\modpib.c" $libFiles -o "build_out\modpib.exe" $ldflags
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
