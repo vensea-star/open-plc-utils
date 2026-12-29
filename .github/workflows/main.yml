@@ -18,31 +18,40 @@ jobs:
 
       - name: Direct Compile via cl.exe
         run: |
-          # 自动加载最新安装的 VS x86 编译环境变量
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars32.bat"
           
-          # 导出 vcvars32 环境变量到当前 PowerShell 会话
           cmd /c "`"$vcvars`" && set" | ForEach-Object {
             if ($_ -match "^(.*?)=(.*)$") {
               [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
             }
           }
 
-          New-Item -ItemType Directory -Force -Path "build_out"
+          New-Item -ItemType Directory -Force -Path "build_out", "win_compat"
+
+          # 创建 Windows 兼容的 unistd.h 头文件（映射到 MSVC 原生 io.h 和 process.h）
+          @"
+          #ifndef _UNISTD_H
+          #define _UNISTD_H
+          #include <io.h>
+          #include <process.h>
+          #include <direct.h>
+          #define sleep(x) Sleep((x) * 1000)
+          #define usleep(x) Sleep((x) / 1000)
+          #endif
+          "@ | Set-Content -Path "win_compat\unistd.h" -Encoding ASCII
 
           # 收集所有底层公共库 C 文件（排除带 main 函数的主程序文件）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
-          
-          # 通过查找不含 "main(" 的文件自动筛选出纯库文件
           $libFiles = $allCFiles | Where-Object { 
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName }
 
-          $incFlags = @("/I.", "/I`"C:\WpdPack\Include`"")
-          $defFlags = @("/DWIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
+          # 加入 VisualStudioNET 和 win_compat 作为头文件搜索目录
+          $incFlags = @("/I.", "/I`"VisualStudioNET`"", "/I`"win_compat`"", "/I`"C:\WpdPack\Include`"")
+          $defFlags = @("/DWIN32", "/D_WIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
           $linkFlags = @("/link", "/LIBPATH:`"C:\WpdPack\Lib`"", "wpcap.lib", "ws2_32.lib", "iphlpapi.lib")
 
           # 1. 编译 plctool.exe
