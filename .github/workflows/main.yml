@@ -16,7 +16,7 @@ jobs:
           Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
-          # 直接移除 Packet32.h 中与 pcap/bpf.h 重复定义的 struct bpf_program 和 struct bpf_insn
+          # 移除 Packet32.h 中与 pcap/bpf.h 重复定义的 struct bpf_program 和 struct bpf_insn
           $pkt32 = Get-Content "C:\WpdPack\Include\Packet32.h" -Raw
           $pkt32 = $pkt32 -replace '(?s)struct bpf_program\s*\{.*?\};', ''
           $pkt32 = $pkt32 -replace '(?s)struct bpf_insn\s*\{.*?\};', ''
@@ -25,11 +25,20 @@ jobs:
       - name: Build EXEs with MinGW64 GCC
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net", "sys"
+          New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net", "sys", "arpa"
 
           Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @(
             "#ifndef _NETINET_IN_H",
             "#define _NETINET_IN_H",
+            "#include <winsock2.h>",
+            "#include <ws2tcpip.h>",
+            "#endif"
+          )
+
+          # 补全 modpib.c 依赖的 arpa/inet.h
+          Set-Content -Path "arpa\inet.h" -Encoding ASCII -Value @(
+            "#ifndef _ARPA_INET_H",
+            "#define _ARPA_INET_H",
             "#include <winsock2.h>",
             "#include <ws2tcpip.h>",
             "#endif"
@@ -114,8 +123,10 @@ jobs:
             "}"
           )
 
+          # 排除 gettimeofday.c（MinGW原生自带）和 termlist.c（作者拼写错误废弃文件）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $excludeFiles = @(
+            "gettimeofday.c", "termlist.c",
             "hostnics.c", "plc.c", "manifetch.c", "PLCTopology.c", "PLCHostBoot.c", 
             "NetworkInfoStats.c", "piboffset.c",
             "RemoteDeviceList.c", "RemoteDeviceList1.c", "RemoteDeviceList2.c",
@@ -145,4 +156,3 @@ jobs:
         with:
           name: open-plc-utils-win32
           path: build_out\*.exe
-
