@@ -21,7 +21,6 @@ jobs:
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           New-Item -ItemType Directory -Force -Path "build_out", "netinet", "net"
 
-          # 1. 生成 netinet/in.h
           Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @(
             "#ifndef _NETINET_IN_H",
             "#define _NETINET_IN_H",
@@ -30,7 +29,6 @@ jobs:
             "#endif"
           )
 
-          # 2. 生成 net/ethernet.h（补齐 ETHER_ADDR_LEN 和 ETHERMTU）
           Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
             "#ifndef _NET_ETHERNET_H",
             "#define _NET_ETHERNET_H",
@@ -45,11 +43,9 @@ jobs:
             "#pragma pack(push, 1)",
             "struct ether_header { uint8_t ether_dhost[6]; uint8_t ether_shost[6]; uint16_t ether_type; };",
             "#pragma pack(pop)",
-            "struct bpf_program;",
             "#endif"
           )
 
-          # 3. 生成 net/if.h（补齐 IF_NAMESIZE）
           Set-Content -Path "net\if.h" -Encoding ASCII -Value @(
             "#ifndef _NET_IF_H",
             "#define _NET_IF_H",
@@ -59,7 +55,6 @@ jobs:
             "#endif"
           )
 
-          # 收集公共库 C 文件（排除带 main 函数的文件，以及 Linux 专用网卡遍历 hostnics.c）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
@@ -67,7 +62,8 @@ jobs:
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          $cflags = @("-O2", "-DWINPCAP", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
+          # 使用 -w 屏蔽所有无关警告，让真正的 error 一目了然
+          $cflags = @("-O2", "-w", "-DWINPCAP", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
