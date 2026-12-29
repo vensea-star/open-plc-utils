@@ -3,7 +3,7 @@ on: [workflow_dispatch]
 
 jobs:
   build:
-    runs-on: windows-2022
+    runs-on: windows-latest
     steps:
       - name: Checkout open-plc-utils
         uses: actions/checkout@v5
@@ -16,24 +16,49 @@ jobs:
           Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
-      - name: Setup MSVC and Build
+      - name: Direct Compile via cl.exe
         run: |
+          # 自动加载最新安装的 VS x86 编译环境变量
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars32.bat"
           
-          # 获取 windows-2022 镜像中已安装的 Windows 10 SDK 版本号
-          $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" | Where-Object { $_.Name -match "^10\." } | Sort-Object Name -Descending | Select-Object -First 1).Name
-          Write-Host "Using Windows SDK: $winSdk"
+          # 导出 vcvars32 环境变量到当前 PowerShell 会话
+          cmd /c "`"$vcvars`" && set" | ForEach-Object {
+            if ($_ -match "^(.*?)=(.*)$") {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], "Process")
+            }
+          }
 
-          # 注入 Npcap SDK 的头文件路径与库路径
-          $env:INCLUDE = "C:\WpdPack\Include;$env:INCLUDE"
-          $env:LIB = "C:\WpdPack\Lib;$env:LIB"
+          New-Item -ItemType Directory -Force -Path "build_out"
 
-          # 编译解决方案
-          & $msbuild "VisualStudioNET\plc-utils-2015.sln" /p:Configuration=Release /p:Platform=Win32 /p:WindowsTargetPlatformVersion=$winSdk /p:PlatformToolset=v143 /p:UseEnv=true /m
+          # 收集所有底层公共库 C 文件（排除带 main 函数的主程序文件）
+          $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
+          $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
+          
+          # 通过查找不含 "main(" 的文件自动筛选出纯库文件
+          $libFiles = $allCFiles | Where-Object { 
+            (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
+          } | ForEach-Object { $_.FullName }
+
+          $incFlags = @("/I.", "/I`"C:\WpdPack\Include`"")
+          $defFlags = @("/DWIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
+          $linkFlags = @("/link", "/LIBPATH:`"C:\WpdPack\Lib`"", "wpcap.lib", "ws2_32.lib", "iphlpapi.lib")
+
+          # 1. 编译 plctool.exe
+          Write-Host "=== Compiling plctool.exe ==="
+          & cl.exe /nologo /O2 $defFlags $incFlags "plc\plctool.c" $libFiles /Fe:"build_out\plctool.exe" $linkFlags
+
+          # 2. 编译 plcstat.exe
+          Write-Host "=== Compiling plcstat.exe ==="
+          & cl.exe /nologo /O2 $defFlags $incFlags "plc\plcstat.c" $libFiles /Fe:"build_out\plcstat.exe" $linkFlags
+
+          # 3. 编译 modpib.exe
+          Write-Host "=== Compiling modpib.exe ==="
+          & cl.exe /nologo /O2 $defFlags $incFlags "pib\modpib.c" $libFiles /Fe:"build_out\modpib.exe" $linkFlags
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
         with:
           name: open-plc-utils-win32
-          path: VisualStudioNET\**\Release\*.exe
+          path: build_out\*.exe
