@@ -29,7 +29,7 @@ jobs:
             "#endif"
           )
 
-          # 补全所有标准以太网长度宏定义（含 ETHER_MIN_LEN 和 ETHER_CRC_LEN）
+          # 补全 ETHERTYPE_IP (0x0800) 和所有标准以太网常量
           Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
             "#ifndef _NET_ETHERNET_H",
             "#define _NET_ETHERNET_H",
@@ -46,6 +46,8 @@ jobs:
             "#define ETH_ZLEN 60",
             "#define ETH_DATA_LEN 1500",
             "#define ETH_FRAME_LEN 1514",
+            "#define ETHERTYPE_IP 0x0800",
+            "#define ETHERTYPE_ARP 0x0806",
             "#pragma pack(push, 1)",
             "struct ether_header { uint8_t ether_dhost[6]; uint8_t ether_shost[6]; uint16_t ether_type; };",
             "#pragma pack(pop)",
@@ -61,14 +63,17 @@ jobs:
             "#endif"
           )
 
+          # 收集公共库 C 文件（排除不兼容的旧版拓扑和 Linux 专用网卡文件）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
+          $excludeFiles = @("hostnics.c", "PLCTopology.c", "RemoteDeviceList.c", "RemoteDeviceList1.c", "RemoteDeviceList2.c")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
-            $_.Name -notin @("hostnics.c") -and
+            $_.Name -notin $excludeFiles -and
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          $cflags = @("-O2", "-w", "-DWINPCAP", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
+          # 关键：加入 -DAR7x00 宏以启用 QCA7411L / AR6410 (Panther/Lynx) 芯片系列支持
+          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
