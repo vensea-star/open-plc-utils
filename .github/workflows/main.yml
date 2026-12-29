@@ -8,12 +8,13 @@ jobs:
       - name: Checkout open-plc-utils
         uses: actions/checkout@v5
 
-      - name: Clone WinPcap SDK Headers & Libs
+      - name: Download Npcap SDK
         run: |
-          git clone --depth 1 https://github.com C:\npcap_repo
-          New-Item -ItemType Directory -Force -Path "C:\WpdPack\Include", "C:\WpdPack\Lib"
-          Copy-Item -Path "C:\npcap_repo\wpcap\libpcap\*" -Destination "C:\WpdPack\Include" -Recurse -Force
-          Copy-Item -Path "C:\npcap_repo\packetWin7\Dll\*" -Destination "C:\WpdPack\Include" -Recurse -Force
+          $hostName = "npcap.com"
+          $fileName = "npcap-sdk-1.13.zip"
+          $fullUrl = "https://" + $hostName + "/dist/" + $fileName
+          Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
+          Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
       - name: Setup MSVC and Build
         shell: cmd
