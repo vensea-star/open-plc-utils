@@ -70,10 +70,10 @@ jobs:
             "#endif"
           )
 
-          # 排除结构体模板文件 (plc.c) 及非目标工具文件
+          # 排除结构体模板文件及非目标工具文件（含 manifetch.c）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $excludeFiles = @(
-            "hostnics.c", "plc.c", "PLCTopology.c", "PLCHostBoot.c", 
+            "hostnics.c", "plc.c", "manifetch.c", "PLCTopology.c", "PLCHostBoot.c", 
             "NetworkInfoStats.c", "piboffset.c",
             "RemoteDeviceList.c", "RemoteDeviceList1.c", "RemoteDeviceList2.c"
           )
@@ -83,7 +83,8 @@ jobs:
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
+          # 加上 -Dlstat=stat 将 POSIX 的 lstat 映射到 Windows 的 stat
+          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-Dlstat=stat", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
