@@ -16,6 +16,12 @@ jobs:
           Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
+          # 直接移除 Packet32.h 中与 pcap/bpf.h 重复定义的 struct bpf_program 和 struct bpf_insn
+          $pkt32 = Get-Content "C:\WpdPack\Include\Packet32.h" -Raw
+          $pkt32 = $pkt32 -replace '(?s)struct bpf_program\s*\{.*?\};', ''
+          $pkt32 = $pkt32 -replace '(?s)struct bpf_insn\s*\{.*?\};', ''
+          Set-Content -Path "C:\WpdPack\Include\Packet32.h" -Value $pkt32 -Encoding ASCII
+
       - name: Build EXEs with MinGW64 GCC
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
@@ -122,8 +128,7 @@ jobs:
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
           $libFiles += "pcap_win_compat.c"
 
-          # 关键：-D__BPF_H__ 屏蔽 Packet32.h 的旧版残缺 BPF 定义；-include net/ethernet.h 全局注入 lstat
-          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-D__BPF_H__", "-include", "net/ethernet.h", "-I.", "-IC:/WpdPack/Include")
+          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-include", "net/ethernet.h", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Compiling plctool.exe ==="
@@ -140,3 +145,4 @@ jobs:
         with:
           name: open-plc-utils-win32
           path: build_out\*.exe
+
