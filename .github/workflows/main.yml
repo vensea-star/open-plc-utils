@@ -21,15 +21,16 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
           
-          # 自动检测系统已安装的最新 Windows 10/11 SDK 版本号（替代缺失的 8.1 SDK）
-          $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" | Where-Object { $_.Name -match "^10\." } | Sort-Object Name -Descending | Select-Object -First 1).Name
-          Write-Host "Using Windows SDK: $winSdk"
+          # 仅匹配真正包含 kernel32.lib 的完整 Windows SDK 版本
+          $validSdks = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Lib" | Where-Object { Test-Path "$($_.FullName)\um\x86\kernel32.lib" } | Sort-Object Name -Descending
+          $winSdk = ($validSdks | Select-Object -First 1).Name
+          Write-Host "Verified Windows SDK: $winSdk"
 
           # 注入 Npcap SDK 的头文件路径与库路径
           $env:INCLUDE = "C:\WpdPack\Include;$env:INCLUDE"
           $env:LIB = "C:\WpdPack\Lib;$env:LIB"
 
-          # 指定 WindowsTargetPlatformVersion 和最新的 PlatformToolset(v145/v143) 编译
+          # 编译解决方案（同时传入正确的 WindowsTargetPlatformVersion）
           & $msbuild "VisualStudioNET\plc-utils-2015.sln" /p:Configuration=Release /p:Platform=Win32 /p:WindowsTargetPlatformVersion=$winSdk /p:UseEnv=true /m
 
       - name: Upload EXEs
