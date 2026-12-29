@@ -5,31 +5,27 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout open-plc-utils
         uses: actions/checkout@v5
 
-      - name: Download Npcap SDK
+      - name: Clone WinPcap SDK Headers & Libs
         run: |
-          # 自动从 npcap 官网 dist 目录抓取最新的 npcap-sdk zip 包并解压
-          $page = Invoke-WebRequest -Uri "https://npcap.com" -UseBasicParsing
-          $sdkFile = ($page.Links | Where-Object { $_.href -match "npcap-sdk-.*\.zip$" } | Select-Object -Last 1).href
-          Invoke-WebRequest -Uri "https://npcap.com" -OutFile "npcap-sdk.zip"
-          Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
+          git clone --depth 1 https://github.com C:\npcap_repo
+          New-Item -ItemType Directory -Force -Path "C:\WpdPack\Include", "C:\WpdPack\Lib"
+          Copy-Item -Path "C:\npcap_repo\wpcap\libpcap\*" -Destination "C:\WpdPack\Include" -Recurse -Force
+          Copy-Item -Path "C:\npcap_repo\packetWin7\Dll\*" -Destination "C:\WpdPack\Include" -Recurse -Force
 
-      - name: Build with MSBuild
+      - name: Setup MSVC and Build
+        shell: cmd
         run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $msbuild = & $vswhere -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe
-          
-          # 将 Npcap 头文件和库路径注入系统环境变量
-          $env:INCLUDE = "C:\WpdPack\Include;$env:INCLUDE"
-          $env:LIB = "C:\WpdPack\Lib;$env:LIB"
-          
-          # 定位 sln 文件并升级工具集进行 Release Win32 编译
-          $sln = Get-ChildItem -Path "VisualStudioNET" -Filter "*.sln" | Select-Object -First 1
-          & $msbuild $sln.FullName /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /m
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x86
+          set INCLUDE=C:\WpdPack\Include;%INCLUDE%
+          set LIB=C:\WpdPack\Lib;%LIB%
+          for %%f in (VisualStudioNET\*.sln) do (
+            msbuild "%%f" /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /m
+          )
 
-      - name: Collect and Upload EXEs
+      - name: Upload EXEs
         uses: actions/upload-artifact@v5
         with:
           name: open-plc-utils-win32
