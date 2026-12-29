@@ -25,6 +25,7 @@ jobs:
       - name: Build EXEs with MinGW64 GCC
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+          $rootDir = ($PWD.Path -replace '\\', '/')
           New-Item -ItemType Directory -Force -Path "build_out", "obj_dir", "netinet", "net", "sys", "arpa"
 
           Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @(
@@ -135,15 +136,15 @@ jobs:
             $_.Name -notin $excludeFiles -and
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
-          $libFiles += "pcap_win_compat.c"
+          $libFiles += "$rootDir/pcap_win_compat.c"
 
-          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-include", "net/ethernet.h", "-I.", "-IC:/WpdPack/Include")
-          # 直接传入 wpcap.lib 和 Packet.lib 的完整路径，避免 MinGW 找不到 .lib 后缀库文件
-          $ldflags = @("-Lobj_dir", "-lplc", "C:/WpdPack/Lib/x64/wpcap.lib", "C:/WpdPack/Lib/x64/Packet.lib", "-lws2_32", "-liphlpapi", "-static")
+          # 使用 $rootDir 绝对路径确保切换目录后依然能找到 net/ethernet.h
+          $cflags = @("-O2", "-w", "-DWINPCAP", "-DAR7x00", "-include", "$rootDir/net/ethernet.h", "-I$rootDir", "-IC:/WpdPack/Include")
+          $ldflags = @("-L$rootDir/obj_dir", "-lplc", "C:/WpdPack/Lib/x64/wpcap.lib", "C:/WpdPack/Lib/x64/Packet.lib", "-lws2_32", "-liphlpapi", "-static")
 
           Write-Host "=== Building static library libplc.a ==="
           Push-Location "obj_dir"
-          & gcc $cflags -c ($libFiles | ForEach-Object { if ($_ -match '^[A-Za-z]:') { $_ } else { "../$_" } })
+          & gcc $cflags -c $libFiles
           if ($LASTEXITCODE -ne 0) { throw "Failed to compile object files" }
           & ar rcs libplc.a *.o
           Pop-Location
