@@ -16,33 +16,57 @@ jobs:
           Invoke-WebRequest -Uri $fullUrl -OutFile "npcap-sdk.zip"
           Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
 
-      - name: Build EXEs with MinGW GCC
+      - name: Build with Cygwin or MinGW
         run: |
-          # 启用 GitHub Windows 虚拟机预装的 MinGW64 GCC 编译器
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          gcc --version
+          # 优先检查并使用 GitHub 虚拟机自带的 Cygwin64（原生包含 netinet/in.h 和 net/ethernet.h）
+          if (Test-Path "C:\cygwin64\bin\gcc.exe") {
+            Write-Host "Using Cygwin64 GCC..."
+            $env:PATH = "C:\cygwin64\bin;$env:PATH"
+            $incSdk = "/cygdrive/c/WpdPack/Include"
+            $libSdk = "/cygdrive/c/WpdPack/Lib/x64"
+            $extraLibs = @("-lwpcap")
+          } else {
+            # 若无 Cygwin 则使用 MinGW64 并自动补齐 netinet/in.h 与 net/ethernet.h
+            Write-Host "Using MinGW64 GCC with net headers..."
+            $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
+            New-Item -ItemType Directory -Force -Path "netinet", "net"
+            Set-Content -Path "netinet\in.h" -Encoding ASCII -Value @("#include <winsock2.h>", "#include <ws2tcpip.h>")
+            Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
+              "#ifndef _NET_ETHERNET_H",
+              "#define _NET_ETHERNET_H",
+              "#include <stdint.h>",
+              "#define ETH_ALEN 6",
+              "#define ETH_HLEN 14",
+              "#define ETH_FRAME_LEN 1514",
+              "struct ether_header { uint8_t ether_dhost[6]; uint8_t ether_shost[6]; uint16_t ether_type; };",
+              "#endif"
+            )
+            $incSdk = "C:\WpdPack\Include"
+            $libSdk = "C:\WpdPack\Lib\x64"
+            $extraLibs = @("-lwpcap", "-lws2_32", "-liphlpapi", "-static")
+          }
 
           New-Item -ItemType Directory -Force -Path "build_out"
 
-          # 收集公共库 C 文件（排除带 main 函数的文件，以及 Linux 专用网卡遍历 hostnics.c）
+          # 收集公共库 C 文件
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
             $_.Name -notin @("hostnics.c") -and
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
-          } | ForEach-Object { $_.FullName }
+          } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          $cflags = @("-O2", "-DWIN32", "-D_WIN32", "-DWINPCAP", "-I.", "-IC:\WpdPack\Include")
-          $ldflags = @("-LC:\WpdPack\Lib\x64", "-lwpcap", "-lws2_32", "-liphlpapi", "-static")
+          $cflags = @("-O2", "-DWINPCAP", "-I.", "-I$incSdk")
+          $ldflags = @("-L$libSdk") + $extraLibs
 
           Write-Host "=== Compiling plctool.exe ==="
-          & gcc $cflags "plc\plctool.c" $libFiles -o "build_out\plctool.exe" $ldflags
+          & gcc $cflags "plc/plctool.c" $libFiles -o "build_out/plctool.exe" $ldflags
 
           Write-Host "=== Compiling plcstat.exe ==="
-          & gcc $cflags "plc\plcstat.c" $libFiles -o "build_out\plcstat.exe" $ldflags
+          & gcc $cflags "plc/plcstat.c" $libFiles -o "build_out/plcstat.exe" $ldflags
 
           Write-Host "=== Compiling modpib.exe ==="
-          & gcc $cflags "pib\modpib.c" $libFiles -o "build_out\modpib.exe" $ldflags
+          & gcc $cflags "pib/modpib.c" $libFiles -o "build_out/modpib.exe" $ldflags
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
