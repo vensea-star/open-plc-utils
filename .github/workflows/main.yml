@@ -30,27 +30,31 @@ jobs:
             "#endif"
           )
 
-          # 2. 生成 net/ethernet.h
+          # 2. 生成 net/ethernet.h（补齐 ETHER_ADDR_LEN 和 ETHERMTU）
           Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
             "#ifndef _NET_ETHERNET_H",
             "#define _NET_ETHERNET_H",
             "#include <stdint.h>",
+            "#define ETHER_ADDR_LEN 6",
             "#define ETH_ALEN 6",
             "#define ETH_HLEN 14",
             "#define ETH_ZLEN 60",
+            "#define ETHERMTU 1500",
             "#define ETH_DATA_LEN 1500",
             "#define ETH_FRAME_LEN 1514",
             "#pragma pack(push, 1)",
             "struct ether_header { uint8_t ether_dhost[6]; uint8_t ether_shost[6]; uint16_t ether_type; };",
             "#pragma pack(pop)",
+            "struct bpf_program;",
             "#endif"
           )
 
-          # 3. 生成 net/if.h（补齐 ether.h 第 57 行依赖）
+          # 3. 生成 net/if.h（补齐 IF_NAMESIZE）
           Set-Content -Path "net\if.h" -Encoding ASCII -Value @(
             "#ifndef _NET_IF_H",
             "#define _NET_IF_H",
             "#define IFNAMSIZ 256",
+            "#define IF_NAMESIZE 256",
             "struct if_nameindex { unsigned int if_index; char *if_name; };",
             "#endif"
           )
@@ -63,7 +67,6 @@ jobs:
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          # 使用 -DPCAP_DONT_INCLUDE_PCAP_BPF_H 防止 pcap.h 与 Packet32.h 重复定义 bpf_insn
           $cflags = @("-O2", "-DWINPCAP", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
