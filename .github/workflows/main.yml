@@ -28,41 +28,52 @@ jobs:
             }
           }
 
-          New-Item -ItemType Directory -Force -Path "build_out", "win_compat"
+          New-Item -ItemType Directory -Force -Path "build_out", "win_compat\sys"
 
-          # 创建 Windows 兼容的 unistd.h 头文件（映射到 MSVC 原生 io.h 和 process.h）
-          @"
-          #ifndef _UNISTD_H
-          #define _UNISTD_H
-          #include <io.h>
-          #include <process.h>
-          #include <direct.h>
-          #define sleep(x) Sleep((x) * 1000)
-          #define usleep(x) Sleep((x) / 1000)
-          #endif
-          "@ | Set-Content -Path "win_compat\unistd.h" -Encoding ASCII
+          # 1. 生成 Windows 兼容的 unistd.h
+          $unistdLines = @(
+            "#ifndef _UNISTD_H",
+            "#define _UNISTD_H",
+            "#include <io.h>",
+            "#include <process.h>",
+            "#include <direct.h>",
+            "#include <winsock2.h>",
+            "#include <windows.h>",
+            "#define sleep(x) Sleep((x) * 1000)",
+            "#define usleep(x) Sleep((x) / 1000)",
+            "#endif"
+          )
+          $unistdLines | Set-Content -Path "win_compat\unistd.h" -Encoding ASCII
 
-          # 收集所有底层公共库 C 文件（排除带 main 函数的主程序文件）
+          # 2. 生成 Windows 兼容的 sys/time.h
+          $timeLines = @(
+            "#ifndef _SYS_TIME_H",
+            "#define _SYS_TIME_H",
+            "#include <winsock2.h>",
+            "#include <time.h>",
+            "#endif"
+          )
+          $timeLines | Set-Content -Path "win_compat\sys\time.h" -Encoding ASCII
+
+          # 3. 收集所有底层公共库 C 文件（排除带 main 函数的文件，以及 Linux 专用的 hostnics.c / termlist.c）
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
+            $_.Name -notin @("hostnics.c", "termlist.c") -and
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName }
 
-          # 加入 VisualStudioNET 和 win_compat 作为头文件搜索目录
-          $incFlags = @("/I.", "/I`"VisualStudioNET`"", "/I`"win_compat`"", "/I`"C:\WpdPack\Include`"")
+          $incFlags = @("/I.", "/I`"win_compat`"", "/I`"C:\WpdPack\Include`"", "/I`"C:\WpdPack\Include\pcap`"")
           $defFlags = @("/DWIN32", "/D_WIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
           $linkFlags = @("/link", "/LIBPATH:`"C:\WpdPack\Lib`"", "wpcap.lib", "ws2_32.lib", "iphlpapi.lib")
 
-          # 1. 编译 plctool.exe
+          # 编译产线核心工具
           Write-Host "=== Compiling plctool.exe ==="
           & cl.exe /nologo /O2 $defFlags $incFlags "plc\plctool.c" $libFiles /Fe:"build_out\plctool.exe" $linkFlags
 
-          # 2. 编译 plcstat.exe
           Write-Host "=== Compiling plcstat.exe ==="
           & cl.exe /nologo /O2 $defFlags $incFlags "plc\plcstat.c" $libFiles /Fe:"build_out\plcstat.exe" $linkFlags
 
-          # 3. 编译 modpib.exe
           Write-Host "=== Compiling modpib.exe ==="
           & cl.exe /nologo /O2 $defFlags $incFlags "pib\modpib.c" $libFiles /Fe:"build_out\modpib.exe" $linkFlags
 
