@@ -29,15 +29,21 @@ jobs:
             "#endif"
           )
 
+          # 补全所有标准以太网长度宏定义（含 ETHER_MIN_LEN 和 ETHER_CRC_LEN）
           Set-Content -Path "net\ethernet.h" -Encoding ASCII -Value @(
             "#ifndef _NET_ETHERNET_H",
             "#define _NET_ETHERNET_H",
             "#include <stdint.h>",
             "#define ETHER_ADDR_LEN 6",
+            "#define ETHER_TYPE_LEN 2",
+            "#define ETHER_CRC_LEN 4",
+            "#define ETHER_HDR_LEN 14",
+            "#define ETHER_MIN_LEN 64",
+            "#define ETHER_MAX_LEN 1518",
+            "#define ETHERMTU 1500",
             "#define ETH_ALEN 6",
             "#define ETH_HLEN 14",
             "#define ETH_ZLEN 60",
-            "#define ETHERMTU 1500",
             "#define ETH_DATA_LEN 1500",
             "#define ETH_FRAME_LEN 1514",
             "#pragma pack(push, 1)",
@@ -62,7 +68,6 @@ jobs:
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName -replace '\\', '/' }
 
-          # 使用 -w 屏蔽所有无关警告，让真正的 error 一目了然
           $cflags = @("-O2", "-w", "-DWINPCAP", "-DPCAP_DONT_INCLUDE_PCAP_BPF_H", "-I.", "-IC:/WpdPack/Include")
           $ldflags = @("-LC:/WpdPack/Lib/x64", "-lwpcap", "-lPacket", "-lws2_32", "-liphlpapi", "-static")
 
