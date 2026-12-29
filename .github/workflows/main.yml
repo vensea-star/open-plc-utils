@@ -5,39 +5,28 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout open-plc-utils
+        uses: actions/checkout@v5
 
-      - name: Download Npcap SDK
+      - name: Clone WinPcap SDK Headers & Libs
         run: |
-          Invoke-WebRequest -Uri "https://npcap.com" -OutFile "npcap-sdk.zip"
-          Expand-Archive -Path "npcap-sdk.zip" -DestinationPath "C:\WpdPack" -Force
+          git clone --depth 1 https://github.com C:\npcap_repo
+          New-Item -ItemType Directory -Force -Path "C:\WpdPack\Include", "C:\WpdPack\Lib"
+          Copy-Item -Path "C:\npcap_repo\wpcap\libpcap\*" -Destination "C:\WpdPack\Include" -Recurse -Force
+          Copy-Item -Path "C:\npcap_repo\packetWin7\Dll\*" -Destination "C:\WpdPack\Include" -Recurse -Force
 
-      - name: Setup MSVC Environment
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x86
-
-      - name: Compile plctool, plcstat, modpib
+      - name: Setup MSVC and Build
+        shell: cmd
         run: |
-          New-Item -ItemType Directory -Force -Path "build_out"
-          
-          # 编译 plctool.exe
-          cl.exe /nologo /O2 /DWIN32 /DWINPCAP /D_CRT_SECURE_NO_WARNINGS /I"C:\WpdPack\Include" /I"." `
-            plc\plctool.c plc\*.c tools\*.c ether\*.c mme\*.c pib\*.c ram\*.c nvm\*.c nodes\*.c key\*.c `
-            /Fe:"build_out\plctool.exe" /link /LIBPATH:"C:\WpdPack\Lib" wpcap.lib ws2_32.lib iphlpapi.lib
-
-      - name: Build via VisualStudioNET Solution
-        if: failure()
-        run: |
-          # 备用方案：若单文件通配符存在重复 main 函数冲突，自动调用 MSBuild 编译指定子工程
-          $env:INCLUDE = "C:\WpdPack\Include;$env:INCLUDE"
-          $env:LIB = "C:\WpdPack\Lib;$env:LIB"
-          msbuild VisualStudioNET\plctool\plctool.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:OutDir=..\..\build_out\
-          msbuild VisualStudioNET\plcstat\plcstat.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:OutDir=..\..\build_out\
-          msbuild VisualStudioNET\modpib\modpib.vcxproj /p:Configuration=Release /p:Platform=Win32 /p:OutDir=..\..\build_out\
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x86
+          set INCLUDE=C:\WpdPack\Include;%INCLUDE%
+          set LIB=C:\WpdPack\Lib;%LIB%
+          for %%f in (VisualStudioNET\*.sln) do (
+            msbuild "%%f" /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /m
+          )
 
       - name: Upload EXEs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: open-plc-utils-win32
-          path: build_out\*.exe
+          path: VisualStudioNET\**\Release\*.exe
