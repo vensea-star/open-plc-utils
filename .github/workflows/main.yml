@@ -28,10 +28,10 @@ jobs:
             }
           }
 
-          New-Item -ItemType Directory -Force -Path "build_out", "win_compat\sys"
+          New-Item -ItemType Directory -Force -Path "build_out", "sys"
 
-          # 1. 生成 Windows 兼容的 unistd.h
-          $unistdLines = @(
+          # 直接在当前根目录生成 unistd.h 和 sys\time.h，确保 /I. 百分之百能找到
+          Set-Content -Path "unistd.h" -Encoding ASCII -Value @(
             "#ifndef _UNISTD_H",
             "#define _UNISTD_H",
             "#include <io.h>",
@@ -43,19 +43,23 @@ jobs:
             "#define usleep(x) Sleep((x) / 1000)",
             "#endif"
           )
-          $unistdLines | Set-Content -Path "win_compat\unistd.h" -Encoding ASCII
 
-          # 2. 生成 Windows 兼容的 sys/time.h
-          $timeLines = @(
+          Set-Content -Path "sys\time.h" -Encoding ASCII -Value @(
             "#ifndef _SYS_TIME_H",
             "#define _SYS_TIME_H",
             "#include <winsock2.h>",
             "#include <time.h>",
             "#endif"
           )
-          $timeLines | Set-Content -Path "win_compat\sys\time.h" -Encoding ASCII
 
-          # 3. 收集所有底层公共库 C 文件（排除带 main 函数的文件，以及 Linux 专用的 hostnics.c / termlist.c）
+          # 把 Npcap SDK 头文件直接合并到 C:\WpdPack\Include 根目录
+          if (Test-Path "C:\WpdPack\Include\pcap") {
+            Copy-Item "C:\WpdPack\Include\pcap\*" "C:\WpdPack\Include\" -Force
+          }
+          $env:INCLUDE = "$PWD;C:\WpdPack\Include;$env:INCLUDE"
+          $env:LIB = "C:\WpdPack\Lib;$env:LIB"
+
+          # 收集所有底层公共库 C 文件
           $libDirs = @("tools", "ether", "mme", "pib", "ram", "nvm", "nodes", "key", "plc")
           $allCFiles = foreach ($d in $libDirs) { Get-ChildItem -Path $d -Filter "*.c" }
           $libFiles = $allCFiles | Where-Object { 
@@ -63,19 +67,17 @@ jobs:
             (Get-Content $_.FullName -Raw) -notmatch '\bmain\s*\(' 
           } | ForEach-Object { $_.FullName }
 
-          $incFlags = @("/I.", "/I`"win_compat`"", "/I`"C:\WpdPack\Include`"", "/I`"C:\WpdPack\Include\pcap`"")
-          $defFlags = @("/DWIN32", "/D_WIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
-          $linkFlags = @("/link", "/LIBPATH:`"C:\WpdPack\Lib`"", "wpcap.lib", "ws2_32.lib", "iphlpapi.lib")
+          $flags = @("/nologo", "/O2", "/DWIN32", "/D_WIN32", "/DWINPCAP", "/D_CRT_SECURE_NO_WARNINGS", "/D_WINSOCK_DEPRECATED_NO_WARNINGS")
+          $libs = @("/link", "wpcap.lib", "ws2_32.lib", "iphlpapi.lib")
 
-          # 编译产线核心工具
           Write-Host "=== Compiling plctool.exe ==="
-          & cl.exe /nologo /O2 $defFlags $incFlags "plc\plctool.c" $libFiles /Fe:"build_out\plctool.exe" $linkFlags
+          & cl.exe $flags "plc\plctool.c" $libFiles /Fe:"build_out\plctool.exe" $libs
 
           Write-Host "=== Compiling plcstat.exe ==="
-          & cl.exe /nologo /O2 $defFlags $incFlags "plc\plcstat.c" $libFiles /Fe:"build_out\plcstat.exe" $linkFlags
+          & cl.exe $flags "plc\plcstat.c" $libFiles /Fe:"build_out\plcstat.exe" $libs
 
           Write-Host "=== Compiling modpib.exe ==="
-          & cl.exe /nologo /O2 $defFlags $incFlags "pib\modpib.c" $libFiles /Fe:"build_out\modpib.exe" $linkFlags
+          & cl.exe $flags "pib\modpib.c" $libFiles /Fe:"build_out\modpib.exe" $libs
 
       - name: Upload EXEs
         uses: actions/upload-artifact@v5
